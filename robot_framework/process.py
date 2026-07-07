@@ -11,9 +11,12 @@ from itk_dev_shared_components.graph.authentication import GraphAccess
 from itk_dev_shared_components.graph import mail as graph_mail
 
 from robot_framework import config
+from robot_framework.exceptions import BusinessError
 from robot_framework.sub_process import mail_process, nova_process, open_postbud_process
+from robot_framework.sub_process.open_postbud_process import OpenPostbudAccess
 
 
+# Global task counter to break out when a maximum number of tasks have been handled.
 task_count = 0  # pylint: disable=invalid-name
 
 
@@ -21,9 +24,7 @@ def process(orchestrator_connection: OrchestratorConnection) -> None:
     """Do the primary process of the robot."""
     orchestrator_connection.log_trace("Running process.")
 
-    openpostbud_key = orchestrator_connection.get_credential(config.OPENPOSTBUD_KEY).password
-    op_headers = {"X-API-key": openpostbud_key}
-    op_domain = orchestrator_connection.get_constant(config.OPENPOSTBUD_DOMAIN).value
+    openpostbud_access = open_postbud_process.OpenPostbudAccess(orchestrator_connection)
 
     nova_creds = orchestrator_connection.get_credential(config.NOVA_API)
     nova_access = NovaAccess(nova_creds.username, nova_creds.password)
@@ -35,19 +36,19 @@ def process(orchestrator_connection: OrchestratorConnection) -> None:
     emails = mail_process.get_emails(graph_access)
 
     for mail in emails:
-        handle_mail_request(mail, orchestrator_connection, graph_access, op_headers, op_domain)
+        handle_mail_request(mail, orchestrator_connection, graph_access, openpostbud_access)
 
     # Handle queue
     global task_count  # pylint: disable=global-statement
     while task_count < config.MAX_TASK_COUNT and (queue_element := orchestrator_connection.get_next_queue_element(config.QUEUE_NAME)):
         task_count += 1
-        letter_id = queue_element.reference.split(":")[1]
+        shipment_id, letter_id = queue_element.reference.split(":", 1)
 
         json_data = json.loads(queue_element.data)
         nova_params = mail_process.NovaParams(**json_data["nova_params"])
         shipment_name = json_data["shipment_name"]
 
-        letter_status, recipient_cpr, letter_pdf = open_postbud_process.download_letter(letter_id, op_headers, op_domain)
+        letter_status, recipient_cpr, letter_pdf = open_postbud_process.download_letter(letter_id, openpostbud_access)
 
         if letter_status not in ("Afsendt", "Leveret"):
             orchestrator_connection.set_queue_element_status(queue_element.id, status=QueueStatus.DONE, message=f"Letter has not been sent. Status: {letter_status}")
@@ -58,16 +59,19 @@ def process(orchestrator_connection: OrchestratorConnection) -> None:
             if not nova_case:
                 error_message = f"No case with the title '{nova_params.case_title}' exists for '{recipient_cpr}'"
                 orchestrator_connection.set_queue_element_status(queue_element.id, status=QueueStatus.FAILED, message=error_message)
-                raise ValueError(error_message)
+                raise BusinessError(error_message)
         else:
             nova_case = nova_process.create_case(recipient_cpr, nova_params, nova_access)
 
-        nova_process.attach_letter_to_case(nova_case, letter_pdf, shipment_name, nova_access)
+        nova_process.attach_letter_to_case(nova_case, letter_pdf, shipment_name, shipment_id, nova_access)
+
+        for file_name, file_data in open_postbud_process.get_attachment_files(shipment_id, openpostbud_access):
+            nova_process.attach_attachment_file_to_case(nova_case, file_name, file_data, shipment_id, nova_access)
 
         orchestrator_connection.set_queue_element_status(queue_element.id, QueueStatus.DONE, message=f"Journalised at {nova_case.case_number}")
 
 
-def handle_mail_request(email: Email, orchestrator_connection: OrchestratorConnection, graph_access: GraphAccess, op_headers: dict[str, str], op_domain: str):
+def handle_mail_request(email: Email, orchestrator_connection: OrchestratorConnection, graph_access: GraphAccess, openpostbud_access: OpenPostbudAccess):
     """Create queue elements based on an incoming email request.
 
     Args:
@@ -85,7 +89,7 @@ def handle_mail_request(email: Email, orchestrator_connection: OrchestratorConne
         return
 
     # Create queue elements
-    shipment_name, letter_ids = open_postbud_process.get_letter_ids(shipment_id, op_headers, op_domain)
+    shipment_name, letter_ids = open_postbud_process.get_letter_ids(shipment_id, openpostbud_access)
     for letter_id in letter_ids:
         reference = f"{shipment_id}:{letter_id}"
         data = {
@@ -93,6 +97,7 @@ def handle_mail_request(email: Email, orchestrator_connection: OrchestratorConne
             "shipment_name": shipment_name
         }
 
+        # Skip creating a duplicate if this reference is already queued, making retries idempotent.
         if not orchestrator_connection.get_queue_elements(config.QUEUE_NAME, reference=reference):
             orchestrator_connection.create_queue_element(
                 queue_name=config.QUEUE_NAME,
@@ -100,8 +105,6 @@ def handle_mail_request(email: Email, orchestrator_connection: OrchestratorConne
                 data=json.dumps(data, ensure_ascii=False),
                 created_by="Robot"
             )
-        else:
-            raise ValueError(f"Queue element with reference '{reference}' already exists in queue.")
 
     mail_process.send_confirmation(user.email, shipment_id, len(letter_ids))
     graph_mail.delete_email(email, graph_access)
