@@ -10,6 +10,7 @@ from OpenOrchestrator.orchestrator_connection.connection import OrchestratorConn
 from robot_framework import config
 
 
+# pylint: disable-next=too-few-public-methods
 class OpenPostbudAccess:
     """An object for handling access to the OpenPostbud API."""
     def __init__(self, orchestrator_connection: OrchestratorConnection):
@@ -21,7 +22,7 @@ class OpenPostbudAccess:
     def get_bearer_token(self) -> str:
         """Get a valid bearer token. Reuse the previous one if it's still valid."""
         if self._token is None or self._token_expiry is None or self._token_expiry < datetime.now():
-            response = requests.post(f"{self.domain}/auth/token", headers={"API-key": self._api_key})
+            response = requests.post(f"{self.domain}/auth/token", headers={"API-key": self._api_key}, timeout=10)
             response.raise_for_status()
             result = response.json()
 
