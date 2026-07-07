@@ -40,7 +40,7 @@ def process(orchestrator_connection: OrchestratorConnection) -> None:
     global task_count  # pylint: disable=global-statement
     while task_count < config.MAX_TASK_COUNT and (queue_element := orchestrator_connection.get_next_queue_element(config.QUEUE_NAME)):
         task_count += 1
-        letter_id = queue_element.reference.split(":")[1]
+        shipment_id, letter_id = queue_element.reference.split(":")
 
         json_data = json.loads(queue_element.data)
         nova_params = mail_process.NovaParams(**json_data["nova_params"])
@@ -61,7 +61,10 @@ def process(orchestrator_connection: OrchestratorConnection) -> None:
         else:
             nova_case = nova_process.create_case(recipient_cpr, nova_params, nova_access)
 
-        nova_process.attach_letter_to_case(nova_case, letter_pdf, shipment_name, nova_access)
+        nova_process.attach_letter_to_case(nova_case, letter_pdf, shipment_name, shipment_id, nova_access)
+
+        for file_name, file_data in open_postbud_process.get_attachment_files(shipment_id, openpostbud_access):
+            nova_process.attach_attachment_file_to_case(nova_case, file_name, file_data, shipment_id, nova_access)
 
         orchestrator_connection.set_queue_element_status(queue_element.id, QueueStatus.DONE, message=f"Journalised at {nova_case.case_number}")
 

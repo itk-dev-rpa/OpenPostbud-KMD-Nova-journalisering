@@ -2,6 +2,7 @@
 
 import base64
 from datetime import datetime, timedelta
+from functools import lru_cache
 
 import requests
 from OpenOrchestrator.orchestrator_connection.connection import OrchestratorConnection
@@ -66,3 +67,23 @@ def download_letter(letter_id: str, openpostbud_access: OpenPostbudAccess) -> tu
     letter_json = response.json()
 
     return letter_json["status"], letter_json["recipient_id"], base64.b64decode(letter_json['letter_pdf'])
+
+
+@lru_cache
+def get_attachment_files(shipment_id: str, openpostbud_access: OpenPostbudAccess) -> list[tuple[str, bytes]]:
+    """Get attachment files for the given shipment.
+    The function is cached to avoid fetching the same files multiple times.
+
+    Args:
+        shipment_id: The shipment's id.
+        openpostbud_access: The OpenPostbudAccess object used to authenticate.
+
+    Returns:
+        A list of tuples with file names and file bytes.
+    """
+    headers = {"Authorization": "Bearer " + openpostbud_access.get_bearer_token()}
+    response = requests.get(f"{openpostbud_access.domain}/api/shipment/{shipment_id}/attachments", headers=headers, timeout=10)
+    response.raise_for_status()
+    response_json = response.json()
+
+    return [(a.file_name, base64.b64decode(a.file_data)) for a in response_json]

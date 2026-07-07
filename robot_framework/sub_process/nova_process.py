@@ -85,12 +85,14 @@ def _get_department(department_code: str) -> Department:
     return department
 
 
-def attach_letter_to_case(case: NovaCase, letter_pdf: bytes, letter_title: str, nova_access: NovaAccess):
+def attach_letter_to_case(case: NovaCase, letter_pdf: bytes, shipment_title: str, shipment_id: str, nova_access: NovaAccess):
     """Attach the given letter as a document on the given Nova case.
 
     Args:
         case: The case in Nova.
         letter_pdf: The letter as bytes.
+        shipment_title: Title of the OpenPostbud shipment. Used as document title.
+        shipment_id: The id of the OpenPostbud shipment.
         nova_access: The access to the Nova api.
     """
     letter_io = BytesIO(letter_pdf)
@@ -98,12 +100,38 @@ def attach_letter_to_case(case: NovaCase, letter_pdf: bytes, letter_title: str, 
 
     doc = Document(
         uuid=doc_uuid,
-        title=letter_title,
+        title=shipment_title,
         sensitivity="Fortrolige",
         document_type="Udgående",
         document_date=datetime.now(),
         approved=True,
-        description="Udsendt via OpenPostbud. Automatisk journaliseret af robot.",
+        description=f"Udsendt via OpenPostbud i forsendelse {shipment_id}. Automatisk journaliseret af robot.",
+    )
+
+    nova_documents.attach_document_to_case(case.uuid, doc, nova_access)
+
+
+def attach_attachment_file_to_case(case: NovaCase, file_name: str, file_data: bytes, shipment_id: str, nova_access: NovaAccess):
+    """Attach a attachment file as a document to the given Nova case.
+
+    Args:
+        case:  The case in Nova.
+        file_name: The name of the attachment file.
+        file_data: The data of the attachment file.
+        shipment_id: The id of the OpenPostbud shipment.
+        nova_access: The access to the Nova api.
+    """
+    file_io = BytesIO(file_data)
+    doc_uuid = nova_documents.upload_document(file_io, file_name, nova_access)
+
+    doc = Document(
+        uuid=doc_uuid,
+        title=file_name,
+        sensitivity="Fortrolige",
+        document_type="Udgående",
+        document_date=datetime.now(),
+        approved=True,
+        description=f"Udsendt via OpenPostbud som vedhæftning i forsendelse {shipment_id}. Automatisk journaliseret af robot.",
     )
 
     nova_documents.attach_document_to_case(case.uuid, doc, nova_access)
