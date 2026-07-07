@@ -86,4 +86,4 @@ def get_attachment_files(shipment_id: str, openpostbud_access: OpenPostbudAccess
     response.raise_for_status()
     response_json = response.json()
 
-    return [(a.file_name, base64.b64decode(a.file_data)) for a in response_json]
+    return [(a["file_name"], base64.b64decode(a["file_data"])) for a in response_json]

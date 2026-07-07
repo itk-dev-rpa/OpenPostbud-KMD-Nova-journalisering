@@ -11,10 +11,12 @@ from itk_dev_shared_components.graph.authentication import GraphAccess
 from itk_dev_shared_components.graph import mail as graph_mail
 
 from robot_framework import config
+from robot_framework.exceptions import BusinessError
 from robot_framework.sub_process import mail_process, nova_process, open_postbud_process
 from robot_framework.sub_process.open_postbud_process import OpenPostbudAccess
 
 
+# Global task counter to break out when a maximum number of tasks have been handled.
 task_count = 0  # pylint: disable=invalid-name
 
 
@@ -40,7 +42,7 @@ def process(orchestrator_connection: OrchestratorConnection) -> None:
     global task_count  # pylint: disable=global-statement
     while task_count < config.MAX_TASK_COUNT and (queue_element := orchestrator_connection.get_next_queue_element(config.QUEUE_NAME)):
         task_count += 1
-        shipment_id, letter_id = queue_element.reference.split(":")
+        shipment_id, letter_id = queue_element.reference.split(":", 1)
 
         json_data = json.loads(queue_element.data)
         nova_params = mail_process.NovaParams(**json_data["nova_params"])
@@ -57,7 +59,7 @@ def process(orchestrator_connection: OrchestratorConnection) -> None:
             if not nova_case:
                 error_message = f"No case with the title '{nova_params.case_title}' exists for '{recipient_cpr}'"
                 orchestrator_connection.set_queue_element_status(queue_element.id, status=QueueStatus.FAILED, message=error_message)
-                raise ValueError(error_message)
+                raise BusinessError(error_message)
         else:
             nova_case = nova_process.create_case(recipient_cpr, nova_params, nova_access)
 
@@ -95,6 +97,7 @@ def handle_mail_request(email: Email, orchestrator_connection: OrchestratorConne
             "shipment_name": shipment_name
         }
 
+        # Skip creating a duplicate if this reference is already queued, making retries idempotent.
         if not orchestrator_connection.get_queue_elements(config.QUEUE_NAME, reference=reference):
             orchestrator_connection.create_queue_element(
                 queue_name=config.QUEUE_NAME,
@@ -102,8 +105,6 @@ def handle_mail_request(email: Email, orchestrator_connection: OrchestratorConne
                 data=json.dumps(data, ensure_ascii=False),
                 created_by="Robot"
             )
-        else:
-            raise ValueError(f"Queue element with reference '{reference}' already exists in queue.")
 
     mail_process.send_confirmation(user.email, shipment_id, len(letter_ids))
     graph_mail.delete_email(email, graph_access)
