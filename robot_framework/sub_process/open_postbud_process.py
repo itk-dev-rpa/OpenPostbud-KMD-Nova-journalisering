@@ -9,6 +9,7 @@ from OpenOrchestrator.orchestrator_connection.connection import OrchestratorConn
 
 from robot_framework import config
 
+
 class OpenPostbudAccess:
     """An object for handling access to the OpenPostbud API."""
     def __init__(self, orchestrator_connection: OrchestratorConnection):
